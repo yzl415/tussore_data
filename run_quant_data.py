@@ -35,8 +35,8 @@ def parse_args():
     ak_news.add_argument(
         "--request-interval",
         type=float,
-        default=3.0,
-        help="AKShare 请求间隔秒数，默认 3.0",
+        default=5.0,
+        help="AKShare 请求间隔秒数，默认 5.0；新闻下载建议不要低于 5 秒",
     )
 
     ak_limit = subparsers.add_parser(
@@ -75,8 +75,8 @@ def parse_args():
     all_safe.add_argument(
         "--request-interval",
         type=float,
-        default=3.0,
-        help="AKShare 请求间隔秒数，默认 3.0",
+        default=5.0,
+        help="AKShare 请求间隔秒数，默认 5.0；用于更保守地访问 AKShare",
     )
 
     return parser.parse_args()

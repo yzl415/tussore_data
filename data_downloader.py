@@ -4,6 +4,7 @@
 
 import hashlib
 import os
+import random
 import time
 from datetime import datetime, timedelta
 from tqdm import tqdm
@@ -34,6 +35,15 @@ class DataDownloader:
                 else:
                     print(f"  请求失败，已达最大重试次数: {e}")
                     return None
+
+    @staticmethod
+    def _sleep_with_jitter(base_seconds, jitter_ratio=0.2):
+        """在基础等待时间上加入轻微抖动，避免固定频率请求。"""
+        if base_seconds <= 0:
+            return
+        lower = max(0.0, base_seconds * (1 - jitter_ratio))
+        upper = base_seconds * (1 + jitter_ratio)
+        time.sleep(random.uniform(lower, upper))
 
     @staticmethod
     def _minus_days(date_str, days):
@@ -433,8 +443,13 @@ class DataDownloader:
     def download_security_news_by_stock(
         self,
         stock_codes=None,
-        stock_limit=20,
-        request_interval=2.0,
+        stock_limit=5,
+        request_interval=5.0,
+        cooldown_every=5,
+        cooldown_seconds=20.0,
+        max_consecutive_failures=3,
+        skip_attempted=True,
+        skip_mode=None,
     ):
         """
         低频下载个股新闻。
@@ -454,21 +469,56 @@ class DataDownloader:
 
         if stock_codes is None:
             stock_codes = self.db.get_hs300_stock_codes() or self.db.get_all_stock_codes()
+        if skip_mode is None:
+            skip_mode = "attempted" if skip_attempted else "none"
+
+        if skip_mode == "attempted":
+            skipped_codes = self.db.get_news_attempted_stock_codes()
+            stock_codes = [code for code in stock_codes if code not in skipped_codes]
+        elif skip_mode == "today_success":
+            skipped_codes = self.db.get_news_fetched_today_stock_codes()
+            stock_codes = [code for code in stock_codes if code not in skipped_codes]
+        elif skip_mode != "none":
+            raise ValueError(f"不支持的 skip_mode: {skip_mode}")
+
         stock_codes = stock_codes[:stock_limit]
         if not stock_codes:
-            print("  ! 股票列表为空，跳过")
+            print("  ✓ 没有待抓取的股票，跳过")
             return
 
         original_interval = self.request_interval
         self.request_interval = max(self.request_interval, request_interval)
         saved = 0
+        request_count = 0
+        consecutive_failures = 0
 
         try:
             for ts_code in tqdm(stock_codes, desc="  新闻下载"):
+                if request_count and cooldown_every > 0 and request_count % cooldown_every == 0:
+                    print(f"  · 已请求 {request_count} 只股票，冷却 {cooldown_seconds:.0f} 秒")
+                    self._sleep_with_jitter(cooldown_seconds, jitter_ratio=0.15)
+
+                self._sleep_with_jitter(self.request_interval, jitter_ratio=0.25)
                 symbol = ts_code.split(".")[0]
                 df = self._request_with_retry(ak.stock_news_em, symbol=symbol)
+                request_count += 1
                 if df is None or df.empty:
+                    status = "empty" if df is not None else "failed"
+                    error = None if df is not None else "request_failed_or_timed_out"
+                    self.db.upsert_news_fetch_state(
+                        ts_code=ts_code,
+                        fetch_status=status,
+                        news_count=0,
+                        last_error=error,
+                    )
+                    consecutive_failures += 1
+                    if consecutive_failures >= max_consecutive_failures:
+                        print(
+                            "  ! 连续失败次数过多，提前停止，避免继续触发东方财富侧限频"
+                        )
+                        break
                     continue
+                consecutive_failures = 0
 
                 df = df.rename(
                     columns={
@@ -509,10 +559,20 @@ class DataDownloader:
                     ]
                 ]
                 saved += self.db.save_df(df, 'security_news')
+                self.db.upsert_news_fetch_state(
+                    ts_code=ts_code,
+                    fetch_status="success",
+                    news_count=len(df),
+                    last_error=None,
+                )
         finally:
             self.request_interval = original_interval
 
-        print(f"  ✓ 已保存 {saved} 条新闻")
+        print(
+            f"  ✓ 已保存 {saved} 条新闻"
+            f"；本次请求股票数 {request_count}"
+            f"；单只股票仅抓取 AKShare 当前接口返回的第一页结果"
+        )
 
     def download_security_limit_event_by_date(
         self,

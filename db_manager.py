@@ -283,6 +283,16 @@ class DBManager:
         )
 
         cur.execute("""
+            CREATE TABLE IF NOT EXISTS security_news_fetch_state (
+                ts_code TEXT PRIMARY KEY,
+                last_fetch_at TEXT,
+                fetch_status TEXT,
+                news_count INTEGER,
+                last_error TEXT
+            )
+        """)
+
+        cur.execute("""
             CREATE TABLE IF NOT EXISTS security_limit_event (
                 ts_code TEXT NOT NULL,
                 trade_date TEXT NOT NULL,
@@ -524,6 +534,43 @@ class DBManager:
             return {row[0] for row in cur.fetchall()}
         except sqlite3.OperationalError:
             return set()
+
+    def get_news_attempted_stock_codes(self):
+        """获取已经尝试抓取过新闻的股票代码集合。"""
+        try:
+            cur = self.conn.execute(
+                "SELECT ts_code FROM security_news_fetch_state WHERE ts_code IS NOT NULL"
+            )
+            return {row[0] for row in cur.fetchall()}
+        except sqlite3.OperationalError:
+            return set()
+
+    def get_news_fetched_today_stock_codes(self):
+        """获取今日已成功抓取新闻的股票代码集合。"""
+        try:
+            cur = self.conn.execute(
+                """
+                SELECT ts_code
+                FROM security_news_fetch_state
+                WHERE ts_code IS NOT NULL
+                  AND fetch_status = 'success'
+                  AND substr(last_fetch_at, 1, 10) = date('now', 'localtime')
+                """
+            )
+            return {row[0] for row in cur.fetchall()}
+        except sqlite3.OperationalError:
+            return set()
+
+    def upsert_news_fetch_state(self, ts_code, fetch_status, news_count=0, last_error=None):
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO security_news_fetch_state (
+                ts_code, last_fetch_at, fetch_status, news_count, last_error
+            ) VALUES (?, datetime('now', 'localtime'), ?, ?, ?)
+            """,
+            (ts_code, fetch_status, news_count, last_error),
+        )
+        self.conn.commit()
 
     def get_stock_latest_end_date(self, table_name, ts_code):
         """获取某只股票在财务表中的最大报告期"""
