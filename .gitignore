@@ -4,3 +4,5 @@ __pycache__/
 venv/
 .env
 .DS_Store
+docs/
+tmp_feature_exports/
