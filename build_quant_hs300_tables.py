@@ -372,8 +372,9 @@ class QuantHS300Builder:
         )
         bar = bar.sort_values(["ts_code", "trade_date"]).reset_index(drop=True)
 
-        def _calc_bar_one_stock(group):
+        def _calc_bar_one_stock(ts_code, group):
             group = group.sort_values("trade_date").copy()
+            group["ts_code"] = ts_code
             adj = group["adj_factor"].fillna(1.0)
             adj_close = group["close"] * adj
             adj_high = group["high"] * adj
@@ -415,7 +416,10 @@ class QuantHS300Builder:
             ]
             return group
 
-        bar = bar.groupby("ts_code", group_keys=False).apply(_calc_bar_one_stock).reset_index(drop=True)
+        bar_frames = []
+        for ts_code, group in bar.groupby("ts_code", sort=False):
+            bar_frames.append(_calc_bar_one_stock(ts_code, group))
+        bar = pd.concat(bar_frames, ignore_index=True) if bar_frames else bar.iloc[0:0].copy()
         bar["source"] = "daily+daily_basic+adj_factor"
         bar = bar[
             [
@@ -582,7 +586,9 @@ class QuantHS300Builder:
             0,
         )
 
-        def _streak(group):
+        def _streak(ts_code, group):
+            group = group.copy()
+            group["ts_code"] = ts_code
             streak = 0
             out = []
             for flag in group["limit_up_flag"].tolist():
@@ -595,7 +601,12 @@ class QuantHS300Builder:
             return group
 
         limit_event = limit_event.sort_values(["ts_code", "trade_date"])
-        limit_event = limit_event.groupby("ts_code", group_keys=False).apply(_streak).reset_index(drop=True)
+        limit_frames = []
+        for ts_code, group in limit_event.groupby("ts_code", sort=False):
+            limit_frames.append(_streak(ts_code, group))
+        limit_event = (
+            pd.concat(limit_frames, ignore_index=True) if limit_frames else limit_event.iloc[0:0].copy()
+        )
         limit_event["blowup_count"] = np.nan
         limit_event["source"] = "daily+stk_limit"
         limit_event = limit_event[
