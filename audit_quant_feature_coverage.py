@@ -3,11 +3,8 @@
 """审计 QUANT HS300 标准表的特征覆盖率与日期新鲜度。"""
 
 import argparse
-import os
-import sqlite3
 
-
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tushare_data.db")
+from db_runtime import DB_PATH, connect_db, get_table_columns, table_exists
 
 
 EXPECTED_FEATURES = {
@@ -142,13 +139,12 @@ ID_COLS = {"ts_code", "trade_date", "exchange", "news_id", "ann_date", "end_date
 
 def parse_args():
     parser = argparse.ArgumentParser(description="审计 QUANT HS300 标准表特征覆盖率")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     return parser.parse_args()
 
 
 def get_columns(conn, table_name):
-    rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
-    return [row[1] for row in rows]
+    return get_table_columns(conn, table_name)
 
 
 def get_row_count(conn, table_name):
@@ -205,11 +201,7 @@ def get_all_null_columns(conn, table_name, expected_columns, existing_columns, r
 
 
 def audit_table(conn, table_name, expected_columns, latest_open_trade_date):
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-        (table_name,),
-    ).fetchone()
-    if not exists:
+    if not table_exists(conn, table_name):
         return {
             "table": table_name,
             "status": "missing_table",
@@ -277,7 +269,7 @@ def print_report(reports, latest_open_trade_date):
 
 def main():
     args = parse_args()
-    conn = sqlite3.connect(args.db_path)
+    conn = connect_db(args.db_path)
     try:
         latest_open_trade_date = get_latest_open_trade_date(conn)
         reports = [

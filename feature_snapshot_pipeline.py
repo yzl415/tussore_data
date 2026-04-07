@@ -7,14 +7,12 @@ import csv
 import json
 import math
 import os
-import sqlite3
 import uuid
 from datetime import datetime
 
 from db_manager import DBManager
+from db_runtime import DB_PATH, connect_db
 from feature_api_config import SERVICE_CONFIG
-
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tushare_data.db")
 
 
 class SnapshotPublishError(Exception):
@@ -27,11 +25,7 @@ class FeatureSnapshotPublisher:
         DBManager(db_path=db_path).close()
 
     def _connect(self):
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        return conn
+        return connect_db(self.db_path, dict_rows=True)
 
     def _get_service_config(self, service_id):
         config = SERVICE_CONFIG.get(service_id)
@@ -374,7 +368,7 @@ class FeatureSnapshotPublisher:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="生成、发布并导出对外特征快照")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     publish_latest = subparsers.add_parser("publish-latest", help="发布最新共同交易日快照")

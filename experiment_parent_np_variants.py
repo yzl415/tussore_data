@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-import sqlite3
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
+from db_runtime import DB_PATH, connect_db
 
-DB = 'tushare_data.db'
+DB = DB_PATH
 BASE_VERSION = 'v_growth_rules_20260317'
 SOURCE_VERSION = 'v_growth_fix_20260317'
 CANDIDATES = {
@@ -30,7 +30,7 @@ def latest_report(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def calc_parent_np(asof_date: str, mode: str) -> pd.DataFrame:
-    conn = sqlite3.connect(DB)
+    conn = connect_db(DB)
     sql = """
         SELECT ts_code, ann_date, end_date, report_type, n_income_attr_p
         FROM income
@@ -72,7 +72,7 @@ def calc_parent_np(asof_date: str, mode: str) -> pd.DataFrame:
     return out
 
 
-def clone_base_version(conn: sqlite3.Connection, new_version: str):
+def clone_base_version(conn, new_version: str):
     conn.execute('DELETE FROM factor_values WHERE factor_version=?', (new_version,))
     conn.execute(
         """
@@ -85,7 +85,7 @@ def clone_base_version(conn: sqlite3.Connection, new_version: str):
     )
 
 
-def replace_parent_np(conn: sqlite3.Connection, new_version: str, mode: str):
+def replace_parent_np(conn, new_version: str, mode: str):
     dates = pd.read_sql_query(
         "SELECT DISTINCT trade_date FROM factor_values WHERE factor_version=? ORDER BY trade_date",
         conn,
@@ -114,7 +114,7 @@ def replace_parent_np(conn: sqlite3.Connection, new_version: str, mode: str):
 
 
 def main():
-    conn = sqlite3.connect(DB)
+    conn = connect_db(DB)
     try:
         for version, mode in CANDIDATES.items():
             print('building', version, mode)

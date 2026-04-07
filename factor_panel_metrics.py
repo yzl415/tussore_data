@@ -953,7 +953,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="计算因子面板列指标")
     parser.add_argument("--mode", choices=["all", "prepare", "compute"], default="compute")
     parser.add_argument("--token", default=os.getenv("TUSHARE_TOKEN"), help="Tushare Token")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     parser.add_argument("--start-date", default="20230101", help="prepare模式取数起始日期")
     parser.add_argument("--eval-start", default=None, help="评估起始日 YYYYMMDD，默认=最新因子日往前365天")
     parser.add_argument("--eval-end", default=None, help="评估结束日 YYYYMMDD，默认=最新因子日")

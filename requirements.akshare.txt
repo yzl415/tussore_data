@@ -1,12 +1,18 @@
 # 可选 AKShare 依赖
 #
 # 这部分不放进默认 requirements.txt，
-# 因为部分服务器上安装 mini-racer 会触发 V8 源码构建，
-# 并尝试 git clone chromium 的 depot_tools，失败概率很高。
+# 因为 JS 运行时依赖在不同平台不一样：
+# - macOS / 非 Linux: akshare 依赖 mini-racer
+# - Linux: akshare 依赖 py-mini-racer / akracer
+#
+# 如果在 Linux 上手动强装 mini-racer，
+# 很容易触发 V8 源码构建，并尝试 git clone chromium 的 depot_tools，失败概率很高。
 #
 # 只有在你明确要跑下面两个命令时，才需要安装本文件：
 #   python run_quant_data.py akshare-news
 #   python run_quant_data.py akshare-limit-event
+#
+# 注意：这里不要手动钉 JS 运行时包，交给 akshare 按平台自动解析。
 
 akshare==1.18.46
 html5lib==1.1
@@ -15,5 +21,4 @@ tabulate==0.9.0
 curl_cffi==0.13.0
 cffi==2.0.0
 pycparser==2.23
-mini-racer==0.12.4
 jsonpath==0.82.2

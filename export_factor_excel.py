@@ -4,12 +4,12 @@
 
 import argparse
 import os
-import sqlite3
 from datetime import datetime
 
 import pandas as pd
 
 from db_manager import DB_PATH
+from db_runtime import connect_db
 
 FACTOR_CN = {
     "net_asset_growth_rate": "净资产增长率",
@@ -526,7 +526,7 @@ def export_excel(
     panel_run_id=None,
     board_pool_code=None,
 ):
-    conn = sqlite3.connect(db_path)
+    conn = connect_db(db_path)
     try:
         if trade_date is None:
             trade_date = get_latest_trade_date(conn)
@@ -605,7 +605,7 @@ def export_excel(
 
 def parse_args():
     parser = argparse.ArgumentParser(description="导出因子结果到 Excel")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     parser.add_argument("--trade-date", default=None, help="导出指定交易日，格式 YYYYMMDD；默认导出最新交易日")
     parser.add_argument("--factor-version", default=None, help="导出指定因子版本，默认自动选择最新版本")
     parser.add_argument("--output", default=None, help="输出 Excel 文件路径")

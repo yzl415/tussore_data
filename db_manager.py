@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""SQLite 数据库管理 - 建表、读写、增量更新"""
+"""数据库管理 - 建表、读写、增量更新"""
 
-import sqlite3
-import os
-
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tushare_data.db')
+from db_runtime import (
+    DBOperationalError,
+    DB_PATH,
+    build_upsert_sql,
+    connect_db,
+    get_table_columns,
+    normalize_mysql_column_type,
+    write_dataframe,
+)
 
 
 class DBManager:
     def __init__(self, db_path=DB_PATH):
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn = connect_db(db_path)
         self._create_tables()
 
     def _create_tables(self):
@@ -161,6 +164,97 @@ class DBManager:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_fi_ann ON fina_indicator(ann_date)")
 
         cur.execute("""
+            CREATE TABLE IF NOT EXISTS index_classify (
+                index_code TEXT NOT NULL,
+                industry_name TEXT,
+                level TEXT,
+                industry_code TEXT,
+                is_pub TEXT,
+                parent_code TEXT,
+                src TEXT,
+                PRIMARY KEY (index_code, industry_code)
+            )
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS concept_board (
+                concept_id TEXT PRIMARY KEY,
+                concept_name TEXT,
+                source TEXT,
+                fetched_at TEXT
+            )
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS concept_member (
+                concept_id TEXT NOT NULL,
+                concept_name TEXT,
+                ts_code TEXT NOT NULL,
+                name TEXT,
+                snapshot_date TEXT NOT NULL,
+                source TEXT,
+                PRIMARY KEY (concept_id, ts_code, snapshot_date)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_concept_member_code ON concept_member(ts_code)")
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS concept_daily (
+                concept_id TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                concept_name TEXT,
+                leading TEXT,
+                leading_code TEXT,
+                pct_change REAL,
+                leading_pct REAL,
+                total_mv REAL,
+                turnover_rate REAL,
+                up_num INTEGER,
+                down_num INTEGER,
+                idx_type TEXT,
+                level TEXT,
+                source TEXT,
+                PRIMARY KEY (concept_id, trade_date)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_concept_daily_date ON concept_daily(trade_date)")
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS limit_up_pool (
+                trade_date TEXT NOT NULL,
+                ts_code TEXT NOT NULL,
+                name TEXT,
+                latest_price REAL,
+                pct_chg REAL,
+                amount REAL,
+                turnover_rate REAL,
+                limit_up_days INTEGER,
+                first_limit_time TEXT,
+                last_limit_time TEXT,
+                industry TEXT,
+                source TEXT,
+                PRIMARY KEY (trade_date, ts_code)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_limit_up_pool_date ON limit_up_pool(trade_date)")
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS limit_down_pool (
+                trade_date TEXT NOT NULL,
+                ts_code TEXT NOT NULL,
+                name TEXT,
+                latest_price REAL,
+                pct_chg REAL,
+                amount REAL,
+                turnover_rate REAL,
+                industry TEXT,
+                source TEXT,
+                PRIMARY KEY (trade_date, ts_code)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_limit_down_pool_date ON limit_down_pool(trade_date)")
+
+        cur.execute("""
             CREATE TABLE IF NOT EXISTS ths_member (
                 ts_code TEXT PRIMARY KEY,
                 name TEXT,
@@ -190,6 +284,42 @@ class DBManager:
             )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_universe_hs300_date ON universe_hs300(trade_date)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS universe_meta (
+                universe_name TEXT PRIMARY KEY,
+                universe_label TEXT,
+                universe_type TEXT,
+                benchmark_index_code TEXT,
+                stock_count_target INTEGER,
+                selected_count INTEGER,
+                latest_snapshot_date TEXT,
+                selection_rule_json TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS universe_members (
+                universe_name TEXT NOT NULL,
+                snapshot_date TEXT NOT NULL,
+                ts_code TEXT NOT NULL,
+                selection_bucket TEXT,
+                industry TEXT,
+                score REAL,
+                weight REAL,
+                rank_in_bucket INTEGER,
+                selected_reason TEXT,
+                PRIMARY KEY (universe_name, snapshot_date, ts_code)
+            )
+        """)
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_universe_members_snapshot "
+            "ON universe_members(universe_name, snapshot_date)"
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS idx_universe_members_code "
+            "ON universe_members(ts_code)"
+        )
 
         cur.execute("""
             CREATE TABLE IF NOT EXISTS index_daily (
@@ -420,6 +550,12 @@ class DBManager:
         self._ensure_column("stock_basic", "exchange", "TEXT")
         self._ensure_column("trade_cal", "exchange", "TEXT")
         self._ensure_column("trade_cal", "pretrade_date", "TEXT")
+        self._ensure_column("daily", "pre_close", "REAL")
+        self._ensure_column("fina_indicator", "grossprofit_margin", "REAL")
+        self._ensure_column("fina_indicator", "netprofit_margin", "REAL")
+        self._ensure_column("fina_indicator", "tr_yoy", "REAL")
+        self._ensure_column("fina_indicator", "netprofit_yoy", "REAL")
+        self._ensure_column("fina_indicator", "debt_to_assets", "REAL")
         self._migrate_factor_values_primary_key()
         cur.execute("CREATE INDEX IF NOT EXISTS idx_factor_name_date ON factor_values(factor_name, trade_date)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_factor_run ON factor_values(run_id)")
@@ -431,12 +567,16 @@ class DBManager:
         cols = self._get_table_columns(table_name)
         if column_name in cols:
             return
+        if self.conn.backend == "mysql":
+            column_type = normalize_mysql_column_type(column_name, column_type)
         self.conn.execute(
             f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"
         )
 
     def _migrate_factor_values_primary_key(self):
         """将 factor_values 主键升级为包含 factor_version，避免多版本互相覆盖。"""
+        if self.conn.backend == "mysql":
+            return
         info = self.conn.execute("PRAGMA table_info(factor_values)").fetchall()
         pk_cols = [row[1] for row in sorted(info, key=lambda r: r[5]) if row[5] > 0]
         target_pk = ["trade_date", "ts_code", "factor_name", "factor_version"]
@@ -474,21 +614,16 @@ class DBManager:
 
     def save_df(self, df, table_name):
         """将 DataFrame 写入表，冲突时替换"""
-        import pandas as pd  # 延迟导入，避免不依赖 pandas 的脚本无法启动
-
         if df is None or df.empty:
             return 0
         # 只保留表中存在的列
         table_cols = self._get_table_columns(table_name)
         cols = [c for c in df.columns if c in table_cols]
         df = df[cols]
-        df.to_sql(table_name, self.conn, if_exists='append', index=False,
-                  method=_insert_or_replace)
-        return len(df)
+        return write_dataframe(self.conn, table_name, df, mode="upsert")
 
     def _get_table_columns(self, table_name):
-        cur = self.conn.execute(f"PRAGMA table_info({table_name})")
-        return [row[1] for row in cur.fetchall()]
+        return get_table_columns(self.conn, table_name)
 
     def get_max_date(self, table_name, date_col='trade_date'):
         """获取表中最大日期，用于增量更新"""
@@ -497,7 +632,7 @@ class DBManager:
                 f"SELECT MAX({date_col}) FROM {table_name}"
             ).fetchone()
             return row[0] if row and row[0] else None
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return None
 
     def get_trade_dates(self, start_date, end_date):
@@ -511,7 +646,7 @@ class DBManager:
     def get_all_stock_codes(self):
         """获取所有上市股票代码"""
         cur = self.conn.execute(
-            "SELECT ts_code FROM stock_basic WHERE list_status='L'"
+            "SELECT ts_code FROM stock_basic WHERE COALESCE(list_status, '') IN ('', 'L')"
         )
         return [row[0] for row in cur.fetchall()]
 
@@ -522,7 +657,7 @@ class DBManager:
                 f"SELECT DISTINCT trade_date FROM {table_name}"
             )
             return {row[0] for row in cur.fetchall()}
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return set()
 
     def get_downloaded_stocks(self, table_name):
@@ -532,7 +667,7 @@ class DBManager:
                 f"SELECT DISTINCT ts_code FROM {table_name}"
             )
             return {row[0] for row in cur.fetchall()}
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return set()
 
     def get_news_attempted_stock_codes(self):
@@ -542,7 +677,7 @@ class DBManager:
                 "SELECT ts_code FROM security_news_fetch_state WHERE ts_code IS NOT NULL"
             )
             return {row[0] for row in cur.fetchall()}
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return set()
 
     def get_news_fetched_today_stock_codes(self):
@@ -558,17 +693,22 @@ class DBManager:
                 """
             )
             return {row[0] for row in cur.fetchall()}
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return set()
 
     def upsert_news_fetch_state(self, ts_code, fetch_status, news_count=0, last_error=None):
+        sql = build_upsert_sql(
+            "security_news_fetch_state",
+            ["ts_code", "last_fetch_at", "fetch_status", "news_count", "last_error"],
+            self.conn.backend,
+        )
         self.conn.execute(
-            """
-            INSERT OR REPLACE INTO security_news_fetch_state (
-                ts_code, last_fetch_at, fetch_status, news_count, last_error
-            ) VALUES (?, datetime('now', 'localtime'), ?, ?, ?)
-            """,
-            (ts_code, fetch_status, news_count, last_error),
+            sql,
+            (ts_code, None, fetch_status, news_count, last_error),
+        )
+        self.conn.execute(
+            "UPDATE security_news_fetch_state SET last_fetch_at = CURRENT_TIMESTAMP WHERE ts_code = ?",
+            (ts_code,),
         )
         self.conn.commit()
 
@@ -580,7 +720,7 @@ class DBManager:
                 (ts_code,)
             ).fetchone()
             return row[0] if row and row[0] else None
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return None
 
     def get_stock_max_date(self, table_name, ts_code, date_col='trade_date'):
@@ -591,7 +731,7 @@ class DBManager:
                 (ts_code,),
             ).fetchone()
             return row[0] if row and row[0] else None
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return None
 
     def get_hs300_stock_codes(self):
@@ -599,36 +739,66 @@ class DBManager:
         try:
             cur = self.conn.execute("SELECT DISTINCT ts_code FROM universe_hs300 ORDER BY ts_code")
             return [row[0] for row in cur.fetchall()]
-        except sqlite3.OperationalError:
+        except DBOperationalError:
+            return []
+
+    def get_universe_stock_codes(self, universe_name, asof_date=None):
+        """获取通用股票池某个快照的股票代码；未传日期时取最新快照。"""
+        try:
+            if asof_date:
+                row = self.conn.execute(
+                    """
+                    SELECT MAX(snapshot_date)
+                    FROM universe_members
+                    WHERE universe_name = ? AND snapshot_date <= ?
+                    """,
+                    (universe_name, asof_date),
+                ).fetchone()
+            else:
+                row = self.conn.execute(
+                    """
+                    SELECT MAX(snapshot_date)
+                    FROM universe_members
+                    WHERE universe_name = ?
+                    """,
+                    (universe_name,),
+                ).fetchone()
+            snapshot_date = row[0] if row and row[0] else None
+            if not snapshot_date:
+                return []
+
+            cur = self.conn.execute(
+                """
+                SELECT ts_code
+                FROM universe_members
+                WHERE universe_name = ? AND snapshot_date = ?
+                ORDER BY ts_code
+                """,
+                (universe_name, snapshot_date),
+            )
+            return [row[0] for row in cur.fetchall()]
+        except DBOperationalError:
             return []
 
     def table_count(self, table_name):
         try:
             row = self.conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()
             return row[0]
-        except sqlite3.OperationalError:
+        except DBOperationalError:
             return 0
 
     def close(self):
         self.conn.close()
-
-
-def _insert_or_replace(table, conn, keys, data_iter):
-    """pandas to_sql 的自定义 method，实现 INSERT OR REPLACE"""
-    cols = ', '.join(keys)
-    placeholders = ', '.join(['?'] * len(keys))
-    sql = f"INSERT OR REPLACE INTO {table.name} ({cols}) VALUES ({placeholders})"
-    data = list(data_iter)
-    conn.executemany(sql, data)
-
-
 if __name__ == '__main__':
     db = DBManager()
     print(f"数据库已创建: {db.db_path}")
     for t in ['stock_basic', 'trade_cal', 'daily', 'daily_basic',
               'adj_factor', 'income', 'balancesheet', 'cashflow',
-              'fina_indicator', 'ths_member', 'factor_values',
-              'universe_hs300', 'index_daily', 'suspend_d', 'stk_limit',
+              'fina_indicator', 'index_classify', 'concept_board',
+              'concept_member', 'concept_daily', 'limit_up_pool', 'limit_down_pool',
+              'ths_member', 'factor_values',
+              'universe_hs300', 'universe_meta', 'universe_members',
+              'index_daily', 'suspend_d', 'stk_limit',
               'panel_metrics', 'market_features']:
         print(f"  {t}: {db.table_count(t)} rows")
     db.close()

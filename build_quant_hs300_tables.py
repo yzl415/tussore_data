@@ -4,15 +4,12 @@
 
 import argparse
 import json
-import os
-import sqlite3
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
-
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tushare_data.db")
+from db_runtime import DB_PATH, connect_db, write_dataframe
 
 
 def _safe_exchange(code):
@@ -44,9 +41,7 @@ def _trend_label(close, ma20, ma60):
 class QuantHS300Builder:
     def __init__(self, db_path=DB_PATH):
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn = connect_db(db_path)
 
     def close(self):
         self.conn.close()
@@ -219,7 +214,7 @@ class QuantHS300Builder:
     def _replace_table(self, table_name, df):
         self.conn.execute(f"DELETE FROM {table_name}")
         if df is not None and not df.empty:
-            df.to_sql(table_name, self.conn, if_exists="append", index=False)
+            write_dataframe(self.conn, table_name, df, mode="append")
         self.conn.commit()
         return 0 if df is None else len(df)
 
@@ -671,7 +666,7 @@ class QuantHS300Builder:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="生成 HS300 版 QUANT 标准表")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     parser.add_argument("--start-date", default=None, help="开始日期 YYYYMMDD，默认取 HS300 最早快照日")
     parser.add_argument("--end-date", default=None, help="结束日期 YYYYMMDD，默认取交易日历最大日期")
     return parser.parse_args()

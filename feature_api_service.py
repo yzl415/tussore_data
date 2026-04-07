@@ -5,11 +5,11 @@
 import argparse
 import json
 import os
-import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from db_manager import DBManager, DB_PATH
+from db_runtime import connect_db
 from feature_api_config import SERVICE_CONFIG
 
 
@@ -27,9 +27,7 @@ class FeatureExportService:
         DBManager(db_path=db_path).close()
 
     def _connect(self):
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return connect_db(self.db_path, dict_rows=True)
 
     @staticmethod
     def _first_value(payload, key):
@@ -283,7 +281,7 @@ def main():
     parser = argparse.ArgumentParser(description="启动对外特征导出 API 服务")
     parser.add_argument("--host", default="0.0.0.0", help="监听地址")
     parser.add_argument("--port", type=int, default=8000, help="监听端口")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     args = parser.parse_args()
 
     FeatureAPIHandler.service = FeatureExportService(db_path=args.db_path)

@@ -4,13 +4,10 @@
 
 import argparse
 import math
-import os
-import sqlite3
 from collections import defaultdict, deque
 from datetime import datetime
 
-
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tushare_data.db")
+from db_runtime import DB_PATH, build_upsert_sql, connect_db
 
 
 def _safe_float(value):
@@ -31,9 +28,7 @@ def _avg(values):
 class MarketFeatureCalculator:
     def __init__(self, db_path=DB_PATH):
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn = connect_db(db_path)
         self._create_table()
 
     def close(self):
@@ -225,22 +220,22 @@ class MarketFeatureCalculator:
     def save_market_features(self, rows):
         if not rows:
             return 0
-        self.conn.executemany(
-            """
-            INSERT OR REPLACE INTO market_features (
-                trade_date,
-                benchmark_index_code,
-                market_return_1d,
-                market_return_5d,
-                breadth_indicator,
-                sector_rotation_score,
-                vix_level,
-                definition_version,
-                calc_time
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
+        sql = build_upsert_sql(
+            "market_features",
+            [
+                "trade_date",
+                "benchmark_index_code",
+                "market_return_1d",
+                "market_return_5d",
+                "breadth_indicator",
+                "sector_rotation_score",
+                "vix_level",
+                "definition_version",
+                "calc_time",
+            ],
+            self.conn.backend,
         )
+        self.conn.executemany(sql, rows)
         self.conn.commit()
         return len(rows)
 
@@ -267,7 +262,7 @@ class MarketFeatureCalculator:
 
 def parse_args():
     parser = argparse.ArgumentParser(description="计算并回填市场特征")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     parser.add_argument("--benchmark-index-code", default="399300.SZ", help="市场基准指数代码")
     parser.add_argument("--sector-lookback-days", type=int, default=20, help="行业轮动回看交易日")
     parser.add_argument("--vix-lookback-days", type=int, default=20, help="波动率代理回看交易日")

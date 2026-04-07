@@ -264,7 +264,12 @@ class TenFactorCalculator:
 
         # 保留当前上市股票
         stock = pd.read_sql_query(
-            "SELECT ts_code FROM stock_basic WHERE list_status='L' AND list_date <= ?",
+            """
+            SELECT ts_code
+            FROM stock_basic
+            WHERE COALESCE(list_status, '') IN ('', 'L')
+              AND list_date <= ?
+            """,
             self.db.conn,
             params=(asof_date,),
         )
@@ -328,7 +333,7 @@ def parse_args():
         help="all: 取数+计算; prepare: 仅取数; compute: 仅读库计算",
     )
     parser.add_argument("--token", default=os.getenv("TUSHARE_TOKEN"), help="Tushare Token")
-    parser.add_argument("--db-path", default=DB_PATH, help="SQLite 数据库路径")
+    parser.add_argument("--db-path", default=DB_PATH, help="数据库连接，默认 MySQL")
     parser.add_argument("--start-date", default="20230101", help="取数开始日期 YYYYMMDD")
     parser.add_argument("--asof-date", default=None, help="计算截面日期 YYYYMMDD，默认 daily 表最新交易日")
     parser.add_argument("--lookback-days", type=int, default=240, help="技术因子回看自然日天数")
