@@ -8,3 +8,4 @@ docs/
 tmp_feature_exports/
 *.db
 *.db*
+*.tar.gz
